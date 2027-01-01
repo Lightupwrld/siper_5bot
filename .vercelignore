@@ -3,6 +3,7 @@
 !api/**
 !api/index.py
 !bot.py
+!wizard.py
 !engine.py
 !inputs.py
 !reports.py

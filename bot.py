@@ -9,7 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image,ImageOps
-from telegram import ReplyKeyboardMarkup, ReplyKeyboardRemove, BotCommand
+from telegram import ReplyKeyboardMarkup, BotCommand, Location
+from copy import deepcopy
+from wizard import TITLES, KEEP, CANCEL, answer, prompt, summary
 from telegram.ext import Application,MessageHandler,filters
 from telegram.error import TelegramError
 from inputs import HEAD,PROMPTS,parse,template,upload,nasa,appliances,check
@@ -105,22 +107,26 @@ async def handle(update,ctx,*,workspace=None,enqueue=None):
     cmd = s.lower().lstrip('/')
     try:
         if cmd=='help':
-            await msg.reply_text('siper_5bot · preliminary estimates. /start resumes. /edit changes a section. /review shows entries. /template downloads hourly CSV. Upload one or more columns with timestamp and remove unused columns. /pictures adds photos. /generate runs after setup. Use count 0 for optional models, including battery, controller and inverter for AC-only alternatives. Inputs and photos persist on the bot host. NASA receives coordinates and year if selected.')
+            await msg.reply_text('Answer one question at a time. /start resumes your current question. /edit replaces a section. /review shows saved answers. /template downloads the hourly CSV. Remove unused columns before uploading. /pictures adds photos. /generate runs the study. Use count 0 for optional models, including battery, controller and inverter for AC-only alternatives.')
             return
         if cmd=='template':
             check('site' in p,'Enter location and year first.')
             await msg.reply_document(template(p['site'][3]),filename='hourly.csv')
             return
         if cmd=='review':
-            body = '\n\n'.join(k.upper()+'\n'+raw[k] for k in p)+'\nUploaded series: '+', '.join(files)
+            body = '\n\n'.join(summary(k,raw[k]) for k in p) or 'No completed sections yet.'
+            if files:
+                body+='\nUploaded series: '+', '.join(files)
             for i in range(0,len(body),3500):
                 await msg.reply_text(body[i:i+3500])
             return
         if cmd=='edit':
+            state.pop('draft',None)
             state['field']='edit'
             save()
-            await msg.reply_text('Choose a section. /start resumes.',reply_markup=ReplyKeyboardMarkup(
-                [steps(p)[i:i+3] for i in range(0,len(steps(p)),3)],resize_keyboard=True))
+            names=[TITLES[k] for k in steps(p)]
+            await msg.reply_text('Choose a section to replace. /start resumes setup.',reply_markup=ReplyKeyboardMarkup(
+                [names[i:i+2] for i in range(0,len(names),2)]+[['/start']],resize_keyboard=True))
             return
         if cmd=='pictures':
             await msg.reply_text('Send a Telegram photo you may use. Caption it with the component type, e.g. pv. One photo per type. Types: '+', '.join(KINDS))
@@ -140,31 +146,59 @@ async def handle(update,ctx,*,workspace=None,enqueue=None):
             files.update({k:v.tolist() for k,v in data.items()})
             await msg.reply_text('Validated '+', '.join(data))
         elif cmd=='start':
-            state.pop('field',None)
-            await msg.reply_text('siper_5bot · preliminary feasibility study. /help for commands. Inputs and photos are saved on the bot host. /edit changes entries.')
+            if state.get('field')=='edit':
+                state.pop('field')
+            await msg.reply_text('siper_5bot · Preliminary feasibility study\nYour progress and photos are saved. Use /edit to change a section or /help for instructions.')
         elif cmd!='generate':
             field = state.get('field')
             if field=='edit':
-                check(cmd in steps(p),'Choose a listed section.')
-                state['field']=cmd
+                key=next((k for k in steps(p) if cmd in (k,TITLES[k].lower())),None)
+                check(key,'Choose a listed section.')
+                state['field']=key
+                if key in raw:
+                    await msg.reply_text('Current entry\n'+summary(key,raw[key])[:3000])
             elif field in PROMPTS:
-                value = parse(field,s)
-                if field=='site' and value!=p.get('site'):
-                    files.clear()
-                raw[field]=s
-                state.pop('field')
-                p = project()
+                draft=deepcopy(state.get('draft',{}))
+                loc=getattr(msg,'location',None)
+                if not isinstance(loc,Location):
+                    loc=None
+                if s in (KEEP,CANCEL) and field in raw:
+                    state.pop('field')
+                    state.pop('draft',None)
+                else:
+                    # Existing users can still paste complete legacy rows.
+                    legacy=not draft and ('|' in s or (field=='sources' and s.lower()!='wind' and
+                           set(s.lower().split())<=set(('pv','wind','diesel','grid','biogas')) and
+                           (' ' in s or s=='pv')) or (field=='weather' and cmd in ('nasa','csv')) or
+                           (field=='cases' and cmd=='default') or (field=='battery' and cmd=='off'))
+                    try:
+                        value=s if legacy else await answer(field,draft,s,loc)
+                        if value is not None:
+                            parsed=parse(field,value)
+                    except ValueError as exc:
+                        question,keys=prompt(state)
+                        reason=str(exc)
+                        if reason.startswith('could not convert'):
+                            reason='Enter a number without units or currency symbols.'
+                        await msg.reply_text(reason[:180]+'\n\n'+question,reply_markup=keys)
+                        return
+                    if value is None:
+                        state['draft']=draft
+                    else:
+                        if field=='site' and parsed!=p.get('site'):
+                            files.clear()
+                        raw[field]=value
+                        state.pop('field')
+                        state.pop('draft',None)
+                        p=project()
             else:
                 await msg.reply_text('Use /edit to change inputs or /start to resume.')
         field = state.get('field') or next((k for k in steps(p) if k not in p),None)
         state['field']=field
         save()
         if field in PROMPTS:
-            prev = '\nCurrent entry\n'+raw[field][:2500] if field in raw else ''
-            hint = ''
-            if field in KINDS:
-                hint = '\nUse 0 among counts to allow omission. Enter off for no battery.' if field=='battery' else '\nInclude count 0 to allow omission.'
-            await msg.reply_text(PROMPTS[field]+hint+prev,reply_markup=ReplyKeyboardRemove())
+            question,keys=prompt(state)
+            await msg.reply_text(question,reply_markup=keys)
         elif field=='edit':
             await msg.reply_text('Select a section or /start.')
         elif missing(p,files):
