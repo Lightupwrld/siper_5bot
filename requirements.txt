@@ -1,0 +1,9 @@
+starlette>=0.47,<2
+vercel-blob>=0.5.0,<1
+python-dotenv>=1.0,<2
+python-telegram-bot==22.6
+requests>=2.32,<3
+numpy>=2.0,<3
+matplotlib>=3.9,<4
+openpyxl==3.1.5
+Pillow>=11,<13

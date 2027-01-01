@@ -1,0 +1,46 @@
+# Local dependencies
+.deps/
+.sdk/
+.localdeps/
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Credentials
+.env
+.env*
+!.env.example
+*.key
+*.pem
+secrets.json
+credentials.json
+
+# Private project data
+projects/
+preview/
+uploads/
+reports/
+outputs/
+downloads/
+logs/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated files
+*.zip
+*.log
+build/
+dist/
+*.egg-info/
+
+# Deployment
+.vercel/
+.webdeps/
+.webtest/
